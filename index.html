@@ -66,8 +66,8 @@ details{margin:10px 0}summary{cursor:pointer;min-height:44px;display:flex;align-
 <section class="band alt"><div class="in">
 <h2>出馬表と評価</h2>
 <p class="mut" id="sample">いま入っているのは架空のサンプルレースです。「全消去」してから実際のレースを入れてください。</p>
-<div class="h" style="margin:10px 0"><b>自動取得したレースを読み込む</b>
-<div class="lg"><input id="pw" type="password" placeholder="合言葉" aria-label="合言葉" autocomplete="off"><select id="dsel" aria-label="開催日"></select><select id="rsel" aria-label="レース"></select><button id="load">出馬表に入れる</button></div>
+<div class="h" style="margin:10px 0"><b>レースを取得して読み込む</b>
+<div class="lg"><input id="dsel" type="date" aria-label="開催日"><select id="rsel" aria-label="レース"></select><button id="load">出馬表に入れる</button></div>
 <span class="mut" id="fmsg"></span></div>
 <input id="rname" placeholder="レース名" style="max-width:420px">
 <div class="act"><button id="add">1頭追加</button><button id="del">最後の1頭を削除</button><button id="clr">全消去</button></div>
@@ -196,30 +196,40 @@ function renderLog(){
 const now=new Date();$('ld').value=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
 $('la').onclick=()=>{const s=parseInt($('ls').value.replace(/[^\d]/g,''))||0,p=parseInt($('lp').value.replace(/[^\d]/g,''))||0;if(!s)return;S.log.unshift({d:$('ld').value,n:$('ln').value||S.name||'',s,p});$('ls').value=$('lp').value=$('ln').value='';save();renderLog()};
 $('log').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.log.splice(+b.dataset.x,1);save();renderLog()});
-// 自動取得データ(暗号化)の読み込み
-let DAY=null;const fmsg=t=>{$('fmsg').textContent=t};
-try{$('pw').value=localStorage.getItem(KEY+'-pw')||''}catch(e){}
-async function dec(b64,pass){const raw=Uint8Array.from(atob(b64.trim()),c=>c.charCodeAt(0)),km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
-  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:raw.slice(0,16),iterations:200000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']);
-  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(16,28)},key,raw.slice(28))))}
-async function loadDay(){
-  const d=$('dsel').value,pass=$('pw').value;DAY=null;$('rsel').innerHTML='';if(!d)return;
-  if(!pass){fmsg('合言葉を入れてください。');return}
-  let txt;try{const r=await fetch('data/'+d+'.enc',{cache:'no-store'});if(!r.ok)throw 0;txt=await r.text()}catch(e){fmsg('データを取得できませんでした。');return}
-  try{DAY=await dec(txt,pass)}catch(e){fmsg('合言葉が違うようです。');return}
-  try{localStorage.setItem(KEY+'-pw',pass)}catch(e){}
-  $('rsel').innerHTML=DAY.races.map((r,i)=>`<option value="${i}">${esc(r.place)}${esc(r.r)}R ${esc(r.name)}</option>`).join('');
-  fmsg(`${DAY.races.length}レース　最終取得 ${DAY.updated}`)}
-async function initFetch(){
-  try{const r=await fetch('data/index.json',{cache:'no-store'});if(!r.ok)throw 0;const ds=(await r.json()).dates||[];
-    if(!ds.length){fmsg('まだ取得データがありません。GitHubのActionsで「競馬データ取得」を実行してください。');return}
-    $('dsel').innerHTML=ds.slice().reverse().map(d=>`<option value="${esc(d)}">${esc(d.slice(0,4)+'/'+d.slice(4,6)+'/'+d.slice(6))}</option>`).join('');
-    const t=new Date(),today=`${t.getFullYear()}${String(t.getMonth()+1).padStart(2,'0')}${String(t.getDate()).padStart(2,'0')}`;if(ds.includes(today))$('dsel').value=today;
-    loadDay()}catch(e){fmsg('自動取得データはGitHub Pagesに置いたときに使えます。')}}
-$('dsel').onchange=loadDay;$('pw').onchange=loadDay;
-$('load').onclick=async()=>{if(!DAY)await loadDay();if(!DAY)return;const r=DAY.races[+$('rsel').value];if(!r||r.horses.length<3){fmsg('このレースは出走馬を読み取れませんでした。');return}
-  S.horses=r.horses.slice(0,18).map(h=>({...blank(h.no),name:h.name,odds:h.odds||'',form:h.form||'',jk:h.jockey||'',pop:h.pop||''}));
-  S.name=`${r.place}${r.r}R ${r.name}`;S.sample=false;renderHorses();update();fmsg(`${S.name} を読み込みました(${DAY.updated} 時点)。`)};
+// 起動時に中継サーバー経由で出馬表を取得する(データはどこにも保存・公開しない)
+const BASE='https://race.netkeiba.com',PROXIES=[u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u),u=>'https://corsproxy.io/?url='+encodeURIComponent(u)];
+const PLACES={'01':'札幌','02':'函館','03':'福島','04':'新潟','05':'東京','06':'中山','07':'中京','08':'京都','09':'阪神','10':'小倉'};
+const fmsg=t=>{$('fmsg').textContent=t},clean=t=>(t||'').replace(/\s+/g,' ').trim();let RACES=[],busy=false;
+async function grab(url){let err;for(const px of PROXIES){try{const c=new AbortController(),tm=setTimeout(()=>c.abort(),15000),r=await fetch(px(url),{signal:c.signal,cache:'no-store'});clearTimeout(tm);if(!r.ok)throw new Error('HTTP '+r.status);
+    const buf=await r.arrayBuffer();if(buf.byteLength<20)throw new Error('empty');
+    try{return new TextDecoder('euc-jp',{fatal:true}).decode(buf)}catch(e){return new TextDecoder('utf-8').decode(buf)}}catch(e){err=e}}throw err}
+function parseList(html){const doc=new DOMParser().parseFromString(html,'text/html'),seen={},out=[];
+  for(const a of doc.querySelectorAll('a[href*="race_id="]')){const m=a.getAttribute('href').match(/race_id=(\d{12})/);if(!m)continue;const id=m[1],t=clean(a.querySelector('.ItemTitle')?.textContent);
+    if(seen[id]){if(t&&!seen[id].name)seen[id].name=t;continue}seen[id]={id,place:PLACES[id.slice(4,6)]||id.slice(4,6),r:+id.slice(10),name:t};out.push(seen[id])}
+  if(!out.length)for(const m of html.matchAll(/race_id=(\d{12})/g))if(!seen[m[1]]){seen[m[1]]=1;out.push({id:m[1],place:PLACES[m[1].slice(4,6)]||'',r:+m[1].slice(10),name:''})}
+  return out}
+function parseCard(html){const doc=new DOMParser().parseFromString(html,'text/html'),hs=[];
+  for(const tr of doc.querySelectorAll('tr.HorseList')){const a=tr.querySelector('a[href*="/horse/"]');if(!a)continue;
+    const nums=[...tr.querySelectorAll('td')].slice(0,4).map(td=>clean(td.textContent)).filter(t=>/^\d{1,2}$/.test(t)).map(Number),form=[];
+    for(const td of tr.querySelectorAll('td')){if(!/Past/.test(td.className))continue;const n=td.querySelector('.Num'),m=(n&&n.textContent.match(/\d+/))||td.className.match(/Ranking_(\d+)/);if(m)form.push(+(m[1]||m[0]))}
+    hs.push({no:nums.length?nums[nums.length-1]:hs.length+1,name:clean(a.textContent),jk:clean(tr.querySelector('a[href*="/jockey/"]')?.textContent),form:form.slice(0,5).join('-'),odds:'',pop:''})}
+  return{name:clean(doc.querySelector('.RaceName')?.textContent),horses:hs}}
+function parseOdds(txt){const o={};try{const t=JSON.parse(txt).data.odds['1'];for(const k in t){const v=Array.isArray(t[k])?t[k]:[t[k]],x=parseFloat(v[0]);if(x>1)o[+k]=[x,v[2]||'']}}catch(e){}return o}
+const ymd=()=>$('dsel').value.replace(/-/g,'');
+async function loadList(){if(busy)return;busy=true;RACES=[];$('rsel').innerHTML='';fmsg('レース一覧を取得中…');
+  try{RACES=parseList(await grab(`${BASE}/top/race_list_sub.html?kaisai_date=${ymd()}`));
+    $('rsel').innerHTML=RACES.map((r,i)=>`<option value="${i}">${esc(r.place)}${esc(r.r)}R ${esc(r.name)}</option>`).join('');
+    fmsg(RACES.length?`${RACES.length}レースが見つかりました。レースを選んで「出馬表に入れる」を押してください。`:'この日の開催は見つかりませんでした。日付を変えてみてください。')}
+  catch(e){fmsg('取得できませんでした。少し待って日付を選び直すか、下の貼り付け・手入力を使ってください。')}busy=false}
+$('dsel').value=$('ld').value;$('dsel').onchange=loadList;
+$('load').onclick=async()=>{const r=RACES[+$('rsel').value];if(!r||busy)return;busy=true;fmsg('出馬表とオッズを取得中…');
+  try{let c=parseCard(await grab(`${BASE}/race/shutuba_past.html?race_id=${r.id}`));if(c.horses.length<3)c=parseCard(await grab(`${BASE}/race/shutuba.html?race_id=${r.id}`));
+    if(c.horses.length<3)throw 0;let od={};try{od=parseOdds(await grab(`${BASE}/api/api_get_jra_odds.html?race_id=${r.id}&type=1&action=init`))}catch(e){}
+    S.horses=c.horses.slice(0,18).map(h=>({...blank(h.no),name:h.name,form:h.form,jk:h.jk,odds:od[h.no]?od[h.no][0]:'',pop:od[h.no]?od[h.no][1]:''}));
+    S.name=`${r.place}${r.r}R ${c.name||r.name}`;S.sample=false;renderHorses();update();const t=new Date();
+    fmsg(`${S.name} を読み込みました(${t.getHours()}:${String(t.getMinutes()).padStart(2,'0')} 時点${Object.keys(od).length?'':'、オッズは未発売または取得できず'})。もう一度押すと最新オッズに更新します。`)}
+  catch(e){fmsg('このレースの出馬表を読み取れませんでした。')}busy=false};
+const initFetch=loadList;
 renderHorses();renderLog();update();initFetch();
 }</script>
 </body></html>
