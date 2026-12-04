@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>競馬 期待値ツール</title>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@500;900&display=swap" rel="stylesheet">
+<style>
+/* VOICE: 実務的。新聞の馬柱とオッズ板の読みやすさ
+   IDEA: 競馬場のオッズ板と出馬表。枠色がそのまま識別色
+   PICTURE: 勝率バー(自分の評価と市場の比較)と期待値の買い目表
+   COLOUR: 芝の深緑、白、朱の差し色、枠の8色 / TYPE: Zen Kaku Gothic New
+   LAYOUT: 見出し→結果→出馬表入力→設定→収支記録 の縦一列 */
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e1512);--ink:light-dark(#14201a,#e8efe9);--turf:light-dark(#0f5a36,#0b2a1c);--soft:light-dark(#eef3ef,#18231d);--line:light-dark(#cfd9d2,#2c3a32);--acc:light-dark(#d5341f,#ff6a52);--mut:light-dark(#55645b,#9fb0a5)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "Zen Kaku Gothic New","Hiragino Sans","Noto Sans JP",sans-serif;overflow-x:clip}
+.band{padding:clamp(20px,4vw,48px) max(5vw,16px)}.in{max-width:1100px;margin:auto}
+h1,h2{font-weight:900;line-height:1.15;margin:0 0 10px;text-wrap:balance}h1{font-size:clamp(28px,6vw,44px)}h2{font-size:22px}
+input,select,button{font:inherit;font-size:16px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:8px;min-height:44px;width:100%}
+button{cursor:pointer;font-weight:500;width:auto;padding:8px 14px}:focus-visible{outline:3px solid var(--acc);outline-offset:1px}
+.num{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}.mut{color:var(--mut);font-size:13px}
+.scroll{overflow-x:auto}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+
+<style>
+.top{background:var(--turf);color:#fff}.top .mut{color:#cfe3d6}
+#head{font-size:clamp(20px,4.5vw,30px);font-weight:900;margin:14px 0 4px}#head b{color:#ffd9a0}
+</style>
+<header class="band top"><div class="in">
+<h1>競馬 期待値ツール</h1>
+<p class="mut" style="margin:0">出馬表とオッズ、あなたの評価を入れると、全券種の的中率と期待値を計算して買い目を並べます。</p>
+<div id="head"></div><p class="mut" id="headsub" style="margin:0"></p>
+</div></header>
+
+<style>
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.tabs button{min-width:56px}.tabs button[aria-pressed=true]{background:var(--turf);color:#fff;border-color:var(--turf)}
+table{border-collapse:collapse;width:100%}th,td{padding:8px 6px;border-bottom:1px solid var(--line);text-align:left}th{font-size:13px;color:var(--mut);font-weight:500}
+td.ev.hot{color:var(--acc);font-weight:900}.ty{font-size:13px;color:var(--mut);margin-right:6px}
+.bar{display:grid;grid-template-columns:34px minmax(0,1fr);gap:8px;align-items:center;padding:5px 0}
+.bar .t{display:flex;justify-content:space-between;gap:8px;font-size:14px}.bar .t span:first-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tr{position:relative;height:12px;background:var(--soft);border-radius:3px}.tr i{position:absolute;inset:0 auto 0 0;background:var(--turf);border-radius:3px}:root[data-theme=dark] .tr i{background:#3fae78}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .tr i{background:#3fae78}}
+.tr u{position:absolute;top:-3px;bottom:-3px;width:3px;background:var(--acc)}
+.no{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:5px;font-weight:900;border:1px solid var(--line)}
+.w1{background:#fff;color:#111}.w2{background:#111;color:#fff}.w3{background:#d8232a;color:#fff}.w4{background:#1e62c9;color:#fff}.w5{background:#f4d21f;color:#111}.w6{background:#1f9a4c;color:#fff}.w7{background:#f08a1c;color:#111}.w8{background:#f29ab8;color:#111}
+.two{display:grid;gap:28px}@media(min-width:900px){.two{grid-template-columns:minmax(0,3fr) minmax(0,2fr)}}
+</style>
+<section class="band"><div class="in two">
+<div><h2>買い目ランキング</h2>
+<div class="tabs" id="tabs"></div>
+<div class="scroll"><table><thead><tr><th>買い目</th><th class="num">的中率</th><th class="num">推定オッズ</th><th class="num">期待値</th><th class="num">購入額</th></tr></thead><tbody id="rows"></tbody></table></div>
+<p class="mut">単勝以外のオッズは単勝人気からの推定値です。買う前に実際のオッズで期待値(的中率×オッズ)を確かめてください。</p></div>
+<div><h2>勝率 自分の評価と市場</h2>
+<p class="mut" style="margin:0 0 6px">緑の棒が評価を加えた勝率、朱の線がオッズから見た市場の勝率。</p><div id="bars"></div></div>
+</div></section>
+
+<style>
+.alt{background:var(--soft)}
+.hs{display:grid;gap:10px}@media(min-width:900px){.hs{grid-template-columns:1fr 1fr}}
+.h{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px;display:grid;gap:6px}
+.r1{display:grid;grid-template-columns:34px minmax(0,1fr) 84px;gap:6px;align-items:center}.r2{display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:6px}
+.r3{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}.r3 label{font-size:13px;color:var(--mut)}
+.act{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}textarea{font:inherit;font-size:16px;width:100%;min-height:120px;border:1px solid var(--line);border-radius:6px;padding:8px;background:var(--bg);color:inherit}
+details{margin:10px 0}summary{cursor:pointer;min-height:44px;display:flex;align-items:center;font-weight:500}
+</style>
+<section class="band alt"><div class="in">
+<h2>出馬表と評価</h2>
+<p class="mut" id="sample">いま入っているのは架空のサンプルレースです。「全消去」してから実際のレースを入れてください。</p>
+<div class="h" style="margin:10px 0"><b>自動取得したレースを読み込む</b>
+<div class="lg"><input id="pw" type="password" placeholder="合言葉" aria-label="合言葉" autocomplete="off"><select id="dsel" aria-label="開催日"></select><select id="rsel" aria-label="レース"></select><button id="load">出馬表に入れる</button></div>
+<span class="mut" id="fmsg"></span></div>
+<input id="rname" placeholder="レース名" style="max-width:420px">
+<div class="act"><button id="add">1頭追加</button><button id="del">最後の1頭を削除</button><button id="clr">全消去</button></div>
+<details><summary>出馬表をまとめて貼り付ける</summary>
+<p class="mut">1行に「馬番 馬名 単勝オッズ」の順で。例: 3 ユキミザクラ 5.8</p>
+<textarea id="paste"></textarea><div class="act"><button id="imp">この内容で読み込む</button><span class="mut" id="impmsg"></span></div></details>
+<p class="mut">近走は新しい順に着順を入力(例 1-3-2)。指数はスピード指数など手持ちの数値。騎手・距離・馬場・状態は ◎ ○ － △ × の5段階。</p>
+<div class="hs" id="hs"></div>
+</div></section>
+
+<style>
+.set{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}.set label{display:block;font-size:14px}.set output{float:right;font-weight:900}
+input[type=range]{padding:0;border:0;accent-color:var(--turf)}
+</style>
+<section class="band"><div class="in">
+<h2>計算の設定</h2>
+<div class="set" id="set"></div>
+<p class="mut">計算方法: 単勝オッズから市場の勝率を出し、あなたの評価で補正。2着以下はハービル式で連鎖計算。評価をすべて「－」にすると市場と同じ見立てになり、期待値は控除率どおり(75〜80%前後)になります。市場と違う見立てに根拠があるときだけ、100%を超える買い目が出ます。</p>
+</div></section>
+
+<style>.lg{display:grid;gap:6px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));align-items:end}.tot{font-size:clamp(22px,5vw,32px);font-weight:900}</style>
+<section class="band alt"><div class="in">
+<h2>収支の記録</h2>
+<div class="tot" id="tot"></div>
+<div class="lg"><input id="ld" type="date" aria-label="日付"><input id="ln" placeholder="レース名"><input id="ls" inputmode="numeric" placeholder="購入額"><input id="lp" inputmode="numeric" placeholder="払戻額"><button id="la">記録する</button></div>
+<div class="scroll"><table><thead><tr><th>日付</th><th>レース</th><th class="num">購入</th><th class="num">払戻</th><th></th></tr></thead><tbody id="log"></tbody></table></div>
+<p class="mut">記録はこの端末のブラウザ内だけに保存されます。<br>馬券の購入は20歳から。期待値は推定であり、利益を保証するものではありません。余裕のある金額の範囲で。</p>
+</div></section>
+
+<script>{
+const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const KEY='keiba-ev-v1',blank=no=>({no,name:'',odds:'',form:'',idx:'',j:3,d:3,g:3,c:3});
+const SAMPLE=[['アオバスプリント',3.2,'1-2-1',88,5,4,4,4],['ミナトノホシ',5.8,'2-1-4',86,4,4,3,4],['ユキミザクラ',7.4,'3-5-1',84,3,5,5,5],['コハクノツバサ',9.1,'4-2-6',83,4,3,3,3],['シオサイロード',12.5,'1-7-3',85,3,4,4,3],['ヤマブキテンマ',15.8,'5-3-2',82,3,3,2,3],['ツキヨノウタ',21.0,'6-4-8',80,2,3,3,4],['ハヤテカグラ',28.4,'2-9-5',81,3,2,3,3],['アカネフブキ',36.9,'8-6-3',78,2,3,4,2],['ソラノミチシルベ',48.0,'7-10-4',77,3,3,3,3],['カスミボタン',72.3,'11-8-9',74,2,2,3,3],['トキワノイブキ',95.6,'9-12-10',72,2,3,2,2]];
+const DEF={name:'サンプルステークス(架空)',sample:true,horses:SAMPLE.map((a,i)=>({no:i+1,name:a[0],odds:a[1],form:a[2],idx:a[3],j:a[4],d:a[5],g:a[6],c:a[7]})),w:{form:3,idx:3,j:2,d:2,g:2,c:2},s:1,budget:3000,kelly:25,minp:1,log:[]};
+let S=DEF;try{const t=JSON.parse(localStorage.getItem(KEY));if(t&&Array.isArray(t.horses))S={...DEF,...t,w:{...DEF.w,...t.w}}}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+let tab='all';
+const TYPES=[['win','単勝',.8],['place','複勝',.8],['qu','馬連',.775],['wide','ワイド',.775],['ex','馬単',.75],['trio','三連複',.75],['tri','三連単',.725]];
+const yen=v=>Math.round(v).toLocaleString('ja-JP')+'円',pct=p=>(p*100).toFixed(p<.01?2:1)+'%';
+
+function waku(n){const sz=Array(8).fill(1);if(n<=8)return Array.from({length:n},(_,i)=>i+1);for(let i=0;i<n-8;i++)sz[7-(i%8)]++;const r=[];sz.forEach((c,k)=>{for(let i=0;i<c;i++)r.push(k+1)});return r}
+
+function probs(){
+  const H=S.horses,n=H.length;
+  const inv=H.map(h=>{const o=parseFloat(h.odds);return o>1?1/o:0}),have=inv.filter(x=>x>0);
+  const fill=have.length?have.reduce((a,b)=>a+b,0)/have.length:1;
+  let q=inv.map(x=>x||fill);const qs=q.reduce((a,b)=>a+b,0);q=q.map(x=>x/qs);
+  const ix=H.map(h=>parseFloat(h.idx)),iv=ix.filter(x=>!isNaN(x));let m=0,sd=0;
+  if(iv.length>1){m=iv.reduce((a,b)=>a+b,0)/iv.length;sd=Math.sqrt(iv.reduce((a,b)=>a+(b-m)**2,0)/iv.length)}
+  const W=S.w,ws=Object.values(W).reduce((a,b)=>a+ +b,0)||1;
+  const z=H.map((h,i)=>{
+    const ps=String(h.form||'').split(/[^0-9]+/).filter(Boolean).map(Number).slice(0,5);let ff=.5;
+    if(ps.length){let a=0,b=0;ps.forEach((p,k)=>{const w=1/(k+1);a+=w*(1-Math.min(Math.max(p,1)-1,9)/9);b+=w});ff=a/b}
+    const fi=(sd>0&&!isNaN(ix[i]))?Math.min(1,Math.max(0,.5+(ix[i]-m)/sd/4)):.5;
+    const f={form:ff,idx:fi,j:(h.j-1)/4,d:(h.d-1)/4,g:(h.g-1)/4,c:(h.c-1)/4};
+    let t=0;for(const k in W)t+=W[k]*(f[k]-.5);return 2*t/ws});
+  let p=q.map((x,i)=>x*Math.exp(S.s*2.5*z[i]));const s=p.reduce((a,b)=>a+b,0);p=p.map(x=>x/s);
+  return{p,q}
+}
+function calc(p){
+  const n=p.length,R={win:{},place:{},ex:{},qu:{},wide:{},trio:{},tri:{}},add=(o,k,v)=>{o[k]=(o[k]||0)+v},so=a=>a.slice().sort((x,y)=>x-y).join(',');
+  for(let a=0;a<n;a++){R.win[a]=p[a];const da=1-p[a];if(da<1e-12)continue;
+    for(let b=0;b<n;b++){if(b===a)continue;const pab=p[a]*p[b]/da;add(R.ex,a+','+b,pab);add(R.qu,so([a,b]),pab);
+      if(n<=7){add(R.place,a,pab);add(R.place,b,pab)}
+      const db=da-p[b];if(db<1e-12)continue;
+      for(let c=0;c<n;c++){if(c===a||c===b)continue;const v=pab*p[c]/db;
+        R.tri[a+','+b+','+c]=v;add(R.trio,so([a,b,c]),v);add(R.wide,so([a,b]),v);add(R.wide,so([a,c]),v);add(R.wide,so([b,c]),v);
+        if(n>7){add(R.place,a,v);add(R.place,b,v);add(R.place,c,v)}}}}
+  return R
+}
+function allBets(){
+  const {p,q}=probs(),M=calc(p),Q=calc(q),H=S.horses,out=[];
+  for(const [t,label,rate] of TYPES)for(const k in M[t]){
+    const pm=M[t][k],qm=Q[t][k]||1e-9;let o=Math.max(1,rate/qm);
+    if(t==='win'){const a=parseFloat(H[k].odds);if(a>1)o=a}
+    const ids=String(k).split(','),sep=(t==='ex'||t==='tri')?'→':'-';
+    out.push({t,label,name:ids.map(i=>H[i].no).join(sep),p:pm,o,ev:pm*o})}
+  return{bets:out,p,q}
+}
+function stakes(rows){
+  const pick=rows.filter(r=>r.ev>1.02&&r.o>1).slice(0,10);let tot=0;
+  pick.forEach(r=>{r.st=S.budget*(r.ev-1)/(r.o-1)*S.kelly/100;tot+=r.st});
+  const k=tot>S.budget?S.budget/tot:1;pick.forEach(r=>r.st=Math.round(r.st*k/100)*100)
+}
+function update(){
+  save();$('sample').hidden=!S.sample;
+  const H=S.horses;
+  if(H.length<3){$('head').textContent='3頭以上入力してください';$('headsub').textContent='';$('rows').innerHTML='';$('bars').innerHTML='';return}
+  const {bets,p,q}=allBets(),ok=bets.filter(b=>b.p*100>=S.minp);
+  const hot=ok.filter(b=>b.ev>1).sort((a,b)=>b.ev-a.ev);
+  $('head').innerHTML=hot.length?`期待値100%超の買い目 <b>${hot.length}点</b>　最上位は ${esc(hot[0].label)} <b>${esc(hot[0].name)}</b>`:'いまの評価では、期待値100%を超える買い目はありません';
+  $('headsub').textContent=hot.length?`${hot[0].label} ${hot[0].name}: 的中率 ${pct(hot[0].p)}、推定オッズ ${hot[0].o.toFixed(1)}倍、期待値 ${(hot[0].ev*100).toFixed(0)}%`:'見送りも立派な選択です。評価を見直すか、別のレースを。';
+  let rows=(tab==='all'?ok:ok.filter(b=>b.t===tab)).sort((a,b)=>b.ev-a.ev).slice(0,30);stakes(rows);
+  $('rows').innerHTML=rows.map(r=>`<tr><td>${tab==='all'?`<span class="ty">${r.label}</span>`:''}<b>${esc(r.name)}</b></td><td class="num">${pct(r.p)}</td><td class="num">${r.o>=100?Math.round(r.o).toLocaleString('ja-JP'):r.o.toFixed(1)}倍</td><td class="num ev${r.ev>1?' hot':''}">${(r.ev*100).toFixed(0)}%</td><td class="num">${r.st?yen(r.st):'－'}</td></tr>`).join('')||'<tr><td colspan="5" class="mut">条件に合う買い目がありません。最低的中率を下げてみてください。</td></tr>';
+  const wk=waku(H.length),mx=Math.max(...p,...q),ord=H.map((h,i)=>i).sort((a,b)=>p[b]-p[a]);
+  $('bars').innerHTML=ord.map(i=>`<div class="bar"><span class="no w${wk[i]}">${esc(H[i].no)}</span><div><div class="t"><span>${esc(H[i].name||'(馬名なし)')}</span><span class="num">${pct(p[i])}<span class="mut"> / 市場 ${pct(q[i])}</span></span></div><div class="tr"><i style="width:${p[i]/mx*100}%"></i><u style="left:calc(${q[i]/mx*100}% - 2px)"></u></div></div></div>`).join('')
+}
+const OPT=[[5,'◎'],[4,'○'],[3,'－'],[2,'△'],[1,'×']],SEL=[['j','騎手'],['d','距離'],['g','馬場'],['c','状態']];
+function renderHorses(){
+  const wk=waku(S.horses.length);$('rname').value=S.name||'';
+  $('hs').innerHTML=S.horses.map((h,i)=>`<div class="h" data-i="${i}"><div class="r1"><span class="no w${wk[i]}">${esc(h.no)}</span><input data-k="name" placeholder="馬名" aria-label="馬名" value="${esc(h.name)}"><input data-k="odds" inputmode="decimal" placeholder="単勝" aria-label="単勝オッズ" class="num" value="${esc(h.odds)}"></div>${h.jk?`<span class="mut">騎手 ${esc(h.jk)}${h.pop?'　'+esc(h.pop)+'番人気':''}</span>`:''}<div class="r2"><input data-k="form" placeholder="近走 例 1-3-2" aria-label="近走着順" value="${esc(h.form)}"><input data-k="idx" inputmode="decimal" placeholder="指数" aria-label="指数" class="num" value="${esc(h.idx)}"></div><div class="r3">${SEL.map(([k,l])=>`<label>${l}<select data-k="${k}">${OPT.map(([v,t])=>`<option value="${v}"${+h[k]===v?' selected':''}>${t}</option>`).join('')}</select></label>`).join('')}</div></div>`).join('')
+}
+$('hs').addEventListener('input',e=>{const el=e.target,c=el.closest('.h');if(!c||!el.dataset.k)return;const k=el.dataset.k;S.horses[+c.dataset.i][k]='jdgc'.includes(k)?+el.value:el.value;update()});
+$('rname').addEventListener('input',e=>{S.name=e.target.value;save()});
+$('add').onclick=()=>{if(S.horses.length<18){S.horses.push(blank(S.horses.length+1));renderHorses();update()}};
+$('del').onclick=()=>{if(S.horses.length>0){S.horses.pop();renderHorses();update()}};
+$('clr').onclick=()=>{S.horses=Array.from({length:8},(_,i)=>blank(i+1));S.name='';S.sample=false;renderHorses();update()};
+$('imp').onclick=()=>{
+  const hs=[];for(const line of $('paste').value.split(/\n/)){const t=line.trim().split(/[\s,\t]+/).filter(Boolean);if(t.length<2||!/^\d+$/.test(t[0]))continue;
+    let odds='';if(t.length>2&&/^\d+(\.\d+)?$/.test(t[t.length-1]))odds=t.pop();hs.push({...blank(+t[0]),name:t.slice(1).join(' '),odds})}
+  if(hs.length<3){$('impmsg').textContent='3頭以上の行が読み取れませんでした。';return}
+  S.horses=hs.slice(0,18).sort((a,b)=>a.no-b.no);S.sample=false;$('impmsg').textContent=S.horses.length+'頭を読み込みました。';renderHorses();update()};
+
+const SET=[['s','評価の効かせ方',0,2,.1,v=>v==0?'市場のまま':'×'+(+v).toFixed(1)],['budget','このレースの予算',500,30000,500,v=>yen(v)],['kelly','賭け方の強さ(ケリー比)',5,100,5,v=>v+'%'],['minp','最低的中率',0,20,.5,v=>v+'%'],['w.form','重み 近走',0,5,1,v=>v],['w.idx','重み 指数',0,5,1,v=>v],['w.j','重み 騎手',0,5,1,v=>v],['w.d','重み 距離',0,5,1,v=>v],['w.g','重み 馬場',0,5,1,v=>v],['w.c','重み 状態',0,5,1,v=>v]];
+const getv=k=>k.startsWith('w.')?S.w[k.slice(2)]:S[k],setv=(k,v)=>{k.startsWith('w.')?S.w[k.slice(2)]=v:S[k]=v};
+$('set').innerHTML=SET.map(([k,l,a,b,st,f],i)=>`<label>${l}<output id="o${i}">${f(getv(k))}</output><input type="range" data-i="${i}" min="${a}" max="${b}" step="${st}" value="${getv(k)}"></label>`).join('');
+$('set').addEventListener('input',e=>{const i=+e.target.dataset.i,c=SET[i];setv(c[0],+e.target.value);$('o'+i).textContent=c[5](+e.target.value);update()});
+$('tabs').innerHTML=[['all','総合'],...TYPES].map(([k,l])=>`<button data-t="${k}" aria-pressed="${k===tab}">${l}</button>`).join('');
+$('tabs').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;tab=b.dataset.t;for(const x of $('tabs').children)x.setAttribute('aria-pressed',x===b);update()});
+
+function renderLog(){
+  const L=S.log,st=L.reduce((a,r)=>a+r.s,0),pay=L.reduce((a,r)=>a+r.p,0);
+  $('tot').textContent=L.length?`回収率 ${st?(pay/st*100).toFixed(1):'0'}%　収支 ${pay-st>=0?'+':''}${yen(pay-st)}`:'まだ記録がありません';
+  $('log').innerHTML=L.map((r,i)=>`<tr><td class="num" style="text-align:left">${esc(r.d)}</td><td>${esc(r.n)}</td><td class="num">${yen(r.s)}</td><td class="num">${yen(r.p)}</td><td class="num"><button data-x="${i}" aria-label="削除">削除</button></td></tr>`).join('')
+}
+const now=new Date();$('ld').value=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
+$('la').onclick=()=>{const s=parseInt($('ls').value.replace(/[^\d]/g,''))||0,p=parseInt($('lp').value.replace(/[^\d]/g,''))||0;if(!s)return;S.log.unshift({d:$('ld').value,n:$('ln').value||S.name||'',s,p});$('ls').value=$('lp').value=$('ln').value='';save();renderLog()};
+$('log').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;S.log.splice(+b.dataset.x,1);save();renderLog()});
+// 自動取得データ(暗号化)の読み込み
+let DAY=null;const fmsg=t=>{$('fmsg').textContent=t};
+try{$('pw').value=localStorage.getItem(KEY+'-pw')||''}catch(e){}
+async function dec(b64,pass){const raw=Uint8Array.from(atob(b64.trim()),c=>c.charCodeAt(0)),km=await crypto.subtle.importKey('raw',new TextEncoder().encode(pass),'PBKDF2',false,['deriveKey']);
+  const key=await crypto.subtle.deriveKey({name:'PBKDF2',salt:raw.slice(0,16),iterations:200000,hash:'SHA-256'},km,{name:'AES-GCM',length:256},false,['decrypt']);
+  return JSON.parse(new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:raw.slice(16,28)},key,raw.slice(28))))}
+async function loadDay(){
+  const d=$('dsel').value,pass=$('pw').value;DAY=null;$('rsel').innerHTML='';if(!d)return;
+  if(!pass){fmsg('合言葉を入れてください。');return}
+  let txt;try{const r=await fetch('data/'+d+'.enc',{cache:'no-store'});if(!r.ok)throw 0;txt=await r.text()}catch(e){fmsg('データを取得できませんでした。');return}
+  try{DAY=await dec(txt,pass)}catch(e){fmsg('合言葉が違うようです。');return}
+  try{localStorage.setItem(KEY+'-pw',pass)}catch(e){}
+  $('rsel').innerHTML=DAY.races.map((r,i)=>`<option value="${i}">${esc(r.place)}${esc(r.r)}R ${esc(r.name)}</option>`).join('');
+  fmsg(`${DAY.races.length}レース　最終取得 ${DAY.updated}`)}
+async function initFetch(){
+  try{const r=await fetch('data/index.json',{cache:'no-store'});if(!r.ok)throw 0;const ds=(await r.json()).dates||[];
+    if(!ds.length){fmsg('まだ取得データがありません。GitHubのActionsで「競馬データ取得」を実行してください。');return}
+    $('dsel').innerHTML=ds.slice().reverse().map(d=>`<option value="${esc(d)}">${esc(d.slice(0,4)+'/'+d.slice(4,6)+'/'+d.slice(6))}</option>`).join('');
+    const t=new Date(),today=`${t.getFullYear()}${String(t.getMonth()+1).padStart(2,'0')}${String(t.getDate()).padStart(2,'0')}`;if(ds.includes(today))$('dsel').value=today;
+    loadDay()}catch(e){fmsg('自動取得データはGitHub Pagesに置いたときに使えます。')}}
+$('dsel').onchange=loadDay;$('pw').onchange=loadDay;
+$('load').onclick=async()=>{if(!DAY)await loadDay();if(!DAY)return;const r=DAY.races[+$('rsel').value];if(!r||r.horses.length<3){fmsg('このレースは出走馬を読み取れませんでした。');return}
+  S.horses=r.horses.slice(0,18).map(h=>({...blank(h.no),name:h.name,odds:h.odds||'',form:h.form||'',jk:h.jockey||'',pop:h.pop||''}));
+  S.name=`${r.place}${r.r}R ${r.name}`;S.sample=false;renderHorses();update();fmsg(`${S.name} を読み込みました(${DAY.updated} 時点)。`)};
+renderHorses();renderLog();update();initFetch();
+}</script>
+</body></html>
