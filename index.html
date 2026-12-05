@@ -200,9 +200,10 @@ $('log').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
 const BASE='https://race.netkeiba.com',PROXIES=[u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u),u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u),u=>'https://corsproxy.io/?url='+encodeURIComponent(u)];
 const PLACES={'01':'札幌','02':'函館','03':'福島','04':'新潟','05':'東京','06':'中山','07':'中京','08':'京都','09':'阪神','10':'小倉'};
 const fmsg=t=>{$('fmsg').textContent=t},clean=t=>(t||'').replace(/\s+/g,' ').trim();let RACES=[],busy=false;
-async function grab(url){let err;for(const px of PROXIES){try{const c=new AbortController(),tm=setTimeout(()=>c.abort(),15000),r=await fetch(px(url),{signal:c.signal,cache:'no-store'});clearTimeout(tm);if(!r.ok)throw new Error('HTTP '+r.status);
+const PXN=['allorigins','codetabs','corsproxy'];let DIAG=[];
+async function grab(url){let err;DIAG=[];for(const [pi,px] of PROXIES.entries()){try{const c=new AbortController(),tm=setTimeout(()=>c.abort(),15000),r=await fetch(px(url),{signal:c.signal,cache:'no-store'});clearTimeout(tm);if(!r.ok)throw new Error('HTTP '+r.status);
     const buf=await r.arrayBuffer();if(buf.byteLength<20)throw new Error('empty');
-    try{return new TextDecoder('euc-jp',{fatal:true}).decode(buf)}catch(e){return new TextDecoder('utf-8').decode(buf)}}catch(e){err=e}}throw err}
+    try{return new TextDecoder('euc-jp',{fatal:true}).decode(buf)}catch(e){return new TextDecoder('utf-8').decode(buf)}}catch(e){err=e;DIAG.push(PXN[pi]+': '+(e.name==='AbortError'?'時間切れ':String(e.message||e).slice(0,40)))}}throw err}
 function parseList(html){const doc=new DOMParser().parseFromString(html,'text/html'),seen={},out=[];
   for(const a of doc.querySelectorAll('a[href*="race_id="]')){const m=a.getAttribute('href').match(/race_id=(\d{12})/);if(!m)continue;const id=m[1],t=clean(a.querySelector('.ItemTitle')?.textContent);
     if(seen[id]){if(t&&!seen[id].name)seen[id].name=t;continue}seen[id]={id,place:PLACES[id.slice(4,6)]||id.slice(4,6),r:+id.slice(10),name:t};out.push(seen[id])}
@@ -220,7 +221,7 @@ async function loadList(){if(busy)return;busy=true;RACES=[];$('rsel').innerHTML=
   try{RACES=parseList(await grab(`${BASE}/top/race_list_sub.html?kaisai_date=${ymd()}`));
     $('rsel').innerHTML=RACES.map((r,i)=>`<option value="${i}">${esc(r.place)}${esc(r.r)}R ${esc(r.name)}</option>`).join('');
     fmsg(RACES.length?`${RACES.length}レースが見つかりました。レースを選んで「出馬表に入れる」を押してください。`:'この日の開催は見つかりませんでした。日付を変えてみてください。')}
-  catch(e){fmsg('取得できませんでした。少し待って日付を選び直すか、下の貼り付け・手入力を使ってください。')}busy=false}
+  catch(e){fmsg('取得できませんでした。下の貼り付け・手入力は使えます。［診断］'+DIAG.join(' / '))}busy=false}
 $('dsel').value=$('ld').value;$('dsel').onchange=loadList;
 $('load').onclick=async()=>{const r=RACES[+$('rsel').value];if(!r||busy)return;busy=true;fmsg('出馬表とオッズを取得中…');
   try{let c=parseCard(await grab(`${BASE}/race/shutuba_past.html?race_id=${r.id}`));if(c.horses.length<3)c=parseCard(await grab(`${BASE}/race/shutuba.html?race_id=${r.id}`));
@@ -228,7 +229,7 @@ $('load').onclick=async()=>{const r=RACES[+$('rsel').value];if(!r||busy)return;b
     S.horses=c.horses.slice(0,18).map(h=>({...blank(h.no),name:h.name,form:h.form,jk:h.jk,odds:od[h.no]?od[h.no][0]:'',pop:od[h.no]?od[h.no][1]:''}));
     S.name=`${r.place}${r.r}R ${c.name||r.name}`;S.sample=false;renderHorses();update();const t=new Date();
     fmsg(`${S.name} を読み込みました(${t.getHours()}:${String(t.getMinutes()).padStart(2,'0')} 時点${Object.keys(od).length?'':'、オッズは未発売または取得できず'})。もう一度押すと最新オッズに更新します。`)}
-  catch(e){fmsg('このレースの出馬表を読み取れませんでした。')}busy=false};
+  catch(e){fmsg('このレースの出馬表を読み取れませんでした。［診断］'+(DIAG.join(' / ')||'ページは届いたが馬の行が見つからない'))}busy=false};
 const initFetch=loadList;
 renderHorses();renderLog();update();initFetch();
 }</script>
