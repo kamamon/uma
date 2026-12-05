@@ -71,8 +71,8 @@ details{margin:10px 0}summary{cursor:pointer;min-height:44px;display:flex;align-
 <span class="mut" id="fmsg"></span></div>
 <input id="rname" placeholder="レース名" style="max-width:420px">
 <div class="act"><button id="add">1頭追加</button><button id="del">最後の1頭を削除</button><button id="clr">全消去</button></div>
-<details><summary>出馬表をまとめて貼り付ける</summary>
-<p class="mut">1行に「馬番 馬名 単勝オッズ」の順で。例: 3 ユキミザクラ 5.8</p>
+<details open><summary>出馬表を貼り付けて読み込む</summary>
+<p class="mut">競馬サイトの出馬表ページを全選択してコピーし、そのまま貼ると馬番・馬名・単勝オッズを読み取ります。1行に「馬番 馬名 オッズ」(例: 3 ユキミザクラ 5.8)でも可。</p>
 <textarea id="paste"></textarea><div class="act"><button id="imp">この内容で読み込む</button><span class="mut" id="impmsg"></span></div></details>
 <p class="mut">近走は新しい順に着順を入力(例 1-3-2)。指数はスピード指数など手持ちの数値。騎手・距離・馬場・状態は ◎ ○ － △ × の5段階。</p>
 <div class="hs" id="hs"></div>
@@ -176,9 +176,14 @@ $('add').onclick=()=>{if(S.horses.length<18){S.horses.push(blank(S.horses.length
 $('del').onclick=()=>{if(S.horses.length>0){S.horses.pop();renderHorses();update()}};
 $('clr').onclick=()=>{S.horses=Array.from({length:8},(_,i)=>blank(i+1));S.name='';S.sample=false;renderHorses();update()};
 $('imp').onclick=()=>{
-  const hs=[];for(const line of $('paste').value.split(/\n/)){const t=line.trim().split(/[\s,\t]+/).filter(Boolean);if(t.length<2||!/^\d+$/.test(t[0]))continue;
+  const hs=[];for(const line of $('paste').value.split(/\n/)){const t=line.trim().split(/[\s,\t]+/).filter(Boolean);if(t.length<2||t.length>3||!/^\d+$/.test(t[0])||(t.length===3&&!/^\d+(\.\d+)?$/.test(t[2])))continue;
     let odds='';if(t.length>2&&/^\d+(\.\d+)?$/.test(t[t.length-1]))odds=t.pop();hs.push({...blank(+t[0]),name:t.slice(1).join(' '),odds})}
-  if(hs.length<3){$('impmsg').textContent='3頭以上の行が読み取れませんでした。';return}
+  if(hs.length<3){hs.length=0;// ページ丸ごとコピーの自動読み取り: 馬番が1から順に並び、直後にカタカナの馬名が来る並びを探す
+    const tk=$('paste').value.split(/[\s　]+/).filter(Boolean),at=[];let want=1;
+    for(let i=1;i<tk.length;i++){if(!/^[ァ-ヶー]{2,9}$/.test(tk[i]))continue;if(+tk[i-1]===want&&/^\d+$/.test(tk[i-1])||(i>1&&+tk[i-2]===want&&/^\d+$/.test(tk[i-2])&&/^[^ァ-ヶ]{0,3}$/.test(tk[i-1]))){at.push(i);want++}}
+    const dc=t=>/^\d{1,3}\.\d$/.test(t),wt=t=>+t>=48&&+t<=62&&/\.[05]$/.test(t);
+    at.forEach((i,n)=>{const c=tk.slice(i+1,at[n+1]?at[n+1]-1:i+40).filter(dc),nw=c.filter(t=>!wt(t));hs.push({...blank(n+1),name:tk[i],odds:nw.length?nw[nw.length-1]:c.length>1?c[c.length-1]:''})})}
+  if(hs.length<3){$('impmsg').textContent='読み取れませんでした。1行に「馬番 馬名 オッズ」の形で貼ってください。';return}
   S.horses=hs.slice(0,18).sort((a,b)=>a.no-b.no);S.sample=false;$('impmsg').textContent=S.horses.length+'頭を読み込みました。';renderHorses();update()};
 
 const SET=[['s','評価の効かせ方',0,2,.1,v=>v==0?'市場のまま':'×'+(+v).toFixed(1)],['budget','このレースの予算',500,30000,500,v=>yen(v)],['kelly','賭け方の強さ(ケリー比)',5,100,5,v=>v+'%'],['minp','最低的中率',0,20,.5,v=>v+'%'],['w.form','重み 近走',0,5,1,v=>v],['w.idx','重み 指数',0,5,1,v=>v],['w.j','重み 騎手',0,5,1,v=>v],['w.d','重み 距離',0,5,1,v=>v],['w.g','重み 馬場',0,5,1,v=>v],['w.c','重み 状態',0,5,1,v=>v]];
